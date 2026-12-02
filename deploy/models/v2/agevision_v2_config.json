@@ -1,0 +1,13 @@
+{
+  "clip_model": "ViT-B-16",
+  "clip_pretrained": "openai",
+  "heads": [
+    "clip_head_seed42.keras",
+    "clip_head_seed7.keras"
+  ],
+  "cnn": "cnn_v2_multidomain.keras",
+  "w_clip": 0.9500000000000001,
+  "deshrink_a": 4.373360309167994,
+  "deshrink_b": 0.8635890054565954,
+  "alpha": 0.25
+}
