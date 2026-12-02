@@ -24,7 +24,43 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(BASE, "AgeVision_v2"))
 from agevision_v2 import AgeVisionV2  # noqa: E402
 
-st.set_page_config(page_title="AgeVision v2", page_icon="🧓", layout="wide")
+st.set_page_config(page_title="AgeVision · Yüzden Yaş Tahmini", page_icon="🧓", layout="wide")
+
+# ---------- görünüm (yalnız CSS, hesaplara dokunmaz) ----------
+st.markdown("""
+<style>
+.block-container {padding-top: 3.2rem; max-width: 1250px;}
+.av-hero {background: linear-gradient(120deg, #1E3A8A 0%, #2563EB 55%, #0EA5E9 100%);
+  color: #fff; border-radius: 18px; padding: 26px 30px; margin-bottom: 18px;
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap;}
+.av-hero h1 {color: #fff; font-size: 2.1rem; margin: 0 0 4px 0; padding: 0; line-height: 1.15;}
+.av-hero p {margin: 0; opacity: .9; font-size: .98rem;}
+.av-hero .av-meta {text-align: right; font-size: .85rem; opacity: .9; line-height: 1.5;}
+.av-chip {display: inline-block; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.3);
+  border-radius: 999px; padding: 2px 10px; margin: 6px 6px 0 0; font-size: .8rem;}
+.av-card {background: #fff; border: 1px solid #E2E8F0; border-radius: 16px; padding: 18px 20px;
+  box-shadow: 0 1px 3px rgba(15,23,42,.06);}
+.av-age {font-size: 4.2rem; font-weight: 800; line-height: 1; color: #0F172A; letter-spacing: -1px;}
+.av-age span {font-size: 1.4rem; font-weight: 600; color: #475569; margin-left: 6px;}
+.av-range {margin-top: 6px; font-size: 1.05rem; color: #1E3A8A; font-weight: 600;}
+.av-sub {color: #64748B; font-size: .85rem; margin-top: 4px;}
+.av-bar {position: relative; height: 12px; border-radius: 999px; margin: 20px 0 6px 0;
+  background: linear-gradient(90deg, #FDE68A, #86EFAC 25%, #60A5FA 50%, #A78BFA 75%, #F472B6);}
+.av-bar .av-win {position: absolute; top: -4px; height: 20px; border-radius: 6px;
+  background: rgba(15,23,42,.14); border: 2px solid #0F172A;}
+.av-bar .av-dot {position: absolute; top: -7px; width: 4px; height: 26px; background: #0F172A; border-radius: 2px;}
+.av-ticks {display: flex; justify-content: space-between; color: #94A3B8; font-size: .72rem;}
+.av-steps {display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 6px;}
+@media (max-width: 800px) {.av-steps {grid-template-columns: 1fr;}}
+.av-step {background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 16px; padding: 18px;}
+.av-step .n {display: inline-flex; width: 28px; height: 28px; border-radius: 50%; background: #2563EB; color: #fff;
+  align-items: center; justify-content: center; font-weight: 700; font-size: .9rem; margin-bottom: 8px;}
+.av-step b {display: block; color: #0F172A; margin-bottom: 4px;}
+.av-step small {color: #64748B; line-height: 1.45;}
+div[data-testid="stMetric"] {background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px;}
+section[data-testid="stSidebar"] h2 {font-size: 1.15rem;}
+</style>
+""", unsafe_allow_html=True)
 
 ZS_AGES = np.arange(1, 91)
 ZS_TEMPLATES = ["a photo of a {} year old person.",           # Deney 29'daki üç şablon
@@ -82,6 +118,43 @@ def ridge_fit(Z, y, w, alpha):
     return coef, ym - zm @ coef
 
 
+DATA_DIR = os.path.join(BASE, "data")  # canli_veri_hazirla.py çıktısı (canlı sürüm)
+
+
+@st.cache_resource(show_spinner="Eğitim verisi yükleniyor (bir kez)...")
+def load_packed_bank(data_dir):
+    """canli_veri_hazirla.py ile hazırlanmış küçük dosyalardan load_train_bank ile aynı yapıyı kurar."""
+    bank = {"error": None, "ridge": None, "ridge_note": ""}
+    try:
+        meta = np.load(os.path.join(data_dir, "train_meta.npz"))
+        parts = sorted((f for f in os.listdir(data_dir) if f.startswith("feat_part")),
+                       key=lambda f: int(f[9:-4]))
+        F = np.concatenate([np.load(os.path.join(data_dir, f)) for f in parts]).astype("float32")
+        tparts = sorted((f for f in os.listdir(data_dir) if f.startswith("thumbs_part")),
+                        key=lambda f: int(f[11:-4]))
+        thumbs = []
+        for f in tparts:
+            z = np.load(os.path.join(data_dir, f))
+            d, o = z["data"], z["offsets"]
+            thumbs += [(d, int(o[i]), int(o[i + 1])) for i in range(len(o) - 1)]
+        r = np.load(os.path.join(data_dir, "ridge.npz"))
+    except Exception as e:
+        bank["error"] = f"canlı veri okunamadı: {e}"
+        return bank
+    ytr = meta["ytr"].astype("float32")
+    if not (len(F) == len(ytr) == len(thumbs)):
+        bank["error"] = f"canlı veri uyumsuz: özellik {len(F)}, yaş {len(ytr)}, önizleme {len(thumbs)}"
+        return bank
+
+    def img(j):
+        d, a, b = thumbs[j]
+        return cv2.cvtColor(cv2.imdecode(d[a:b], cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+
+    bank.update(tr=np.arange(len(ytr)), Ftr=F, ytr=ytr, img=img,
+                ridge=(r["coef"], float(r["intercept"])))
+    return bank
+
+
 @st.cache_resource(show_spinner="Eğitim verisi yükleniyor ve doğrusal model kuruluyor (bir kez)...")
 def load_train_bank(x_path, y_path, f_path, tr_path, csv_path, _mu, _sd):
     """Deney 28/29 ile aynı kurulum: yalnızca train indeksleri; ridge kaynak dengeli ağırlıkla."""
@@ -99,7 +172,7 @@ def load_train_bank(x_path, y_path, f_path, tr_path, csv_path, _mu, _sd):
         bank["error"] = f"dosyalar uyumsuz: X {X.shape}, y {y.shape}, özellik {feat.shape}, train max {tr.max()}"
         return bank
     F = feat / (np.linalg.norm(feat, axis=1, keepdims=True) + 1e-8)
-    bank.update(X=X, tr=tr, Ftr=F[tr], ytr=y[tr])
+    bank.update(X=X, tr=tr, Ftr=F[tr], ytr=y[tr], img=lambda j: np.asarray(X[tr[j]]))
     # Doğrusal model (linear probe): standardize CLIP özellikleri + ridge, kaynak dengeli ağırlık
     if not os.path.exists(csv_path):
         bank["ridge_note"] = f"`{csv_path}` yok, kaynak (UTKFace/AgeDB/APPA) ağırlıkları uygulanamadı"
@@ -184,13 +257,29 @@ def zero_shot(av, feat, template, scale):
     return float((p * ZS_AGES).sum()), p
 
 
+def group_error(age):
+    """Tahminin düştüğü yaş grubunun kilitli testteki MAE'si (KNOWN_GROUPS, Deney 27)."""
+    edges = [13, 20, 26, 30, 40, 50, 60, 70]
+    i = int(np.searchsorted(edges, age, side="right"))
+    return float(KNOWN_GROUPS["Final MAE"].iloc[i]), KNOWN_GROUPS["Yaş grubu"].iloc[i]
+
+
 if "results" not in st.session_state:
     st.session_state.results = []      # gerçek yaşı girilmiş tahminler
 if "pred_cache" not in st.session_state:
     st.session_state.pred_cache = {}   # aynı yüz için tekrar tekrar tahmin yapmamak için
 
-st.title("AgeVision v2 — Yüzden Yaş Tahmini")
-st.caption("CLIP ViT-B/16 + MLP başlık ve Multi-Domain CNN topluluğu, YuNet ile yüz bulma.")
+st.markdown("""
+<div class="av-hero">
+  <div>
+    <h1>AgeVision · Yüzden Yaş Tahmini</h1>
+    <p>Bir fotoğraf yükleyin; yüz bulunur, CLIP + CNN topluluğu yaşı tahmin eder.</p>
+    <span class="av-chip">CLIP ViT-B/16 + MLP</span><span class="av-chip">Multi-Domain CNN</span>
+    <span class="av-chip">YuNet yüz bulma</span><span class="av-chip">Test MAE 4,80 yıl</span>
+  </div>
+  <div class="av-meta">BIM435 Uygulamalı Sinir Ağları<br>Ahmet Yusuf Kum · Ömer Sarıtemur<br>
+  İstanbul Sabahattin Zaim Üniversitesi</div>
+</div>""", unsafe_allow_html=True)
 
 try:
     av = load_model()
@@ -206,13 +295,20 @@ if source == "Dosya yükle":
 else:
     file = st.camera_input("Fotoğraf çekin")
 
-with st.sidebar.expander("Eğitim verisi dosyaları (benzer yüzler için)"):
-    dl = os.path.expanduser("~/Downloads")
-    x_path = os.path.expanduser(st.text_input("X.npy", os.path.join(dl, "X.npy")))
-    y_path = os.path.expanduser(st.text_input("y.npy", os.path.join(dl, "y.npy")))
-    f_path = os.path.expanduser(st.text_input("CLIP özellikleri", os.path.join(dl, f"feat_{av.cfg['clip_model']}.npy")))
-    tr_path = os.path.expanduser(st.text_input("train_idx.npy", os.path.join(dl, "train_idx.npy")))
-    csv_path = os.path.expanduser(st.text_input("final_dataset.csv", os.path.join(dl, "final_dataset.csv")))
+dl = os.path.expanduser("~/Downloads")
+HAS_TRAIN = os.path.exists(os.path.join(dl, "X.npy"))  # yerel kurulum
+HAS_PACKED = os.path.exists(os.path.join(DATA_DIR, "train_meta.npz"))  # canlı sürüm
+_defaults = {k: os.path.join(dl, v) for k, v in [("x", "X.npy"), ("y", "y.npy"),
+             ("f", f"feat_{av.cfg['clip_model']}.npy"), ("tr", "train_idx.npy"), ("csv", "final_dataset.csv")]}
+if HAS_TRAIN:
+    with st.sidebar.expander("Eğitim verisi dosyaları (benzer yüzler için)"):
+        x_path = os.path.expanduser(st.text_input("X.npy", _defaults["x"]))
+        y_path = os.path.expanduser(st.text_input("y.npy", _defaults["y"]))
+        f_path = os.path.expanduser(st.text_input("CLIP özellikleri", _defaults["f"]))
+        tr_path = os.path.expanduser(st.text_input("train_idx.npy", _defaults["tr"]))
+        csv_path = os.path.expanduser(st.text_input("final_dataset.csv", _defaults["csv"]))
+else:
+    x_path, y_path, f_path, tr_path, csv_path = (_defaults[k] for k in ("x", "y", "f", "tr", "csv"))
 with st.sidebar.expander("Zero-shot ayarı"):
     zs_template = st.selectbox("Şablon", ZS_TEMPLATES)
     zs_scale = st.selectbox("Ölçek", ZS_SCALES, index=2)
@@ -224,7 +320,16 @@ tab_pred, tab_detail, tab_known = st.tabs(["🎯 Tahmin", "🔬 Model detayları
 out, true_age, name = None, None, None
 with tab_pred:
     if file is None:
-        st.info("Soldan bir fotoğraf yükleyin ya da kamerayı seçin.")
+        st.markdown("""
+<div class="av-steps">
+  <div class="av-step"><div class="n">1</div><b>Fotoğraf yükleyin</b>
+    <small>Soldaki panelden JPG/PNG seçin ya da kamerayla çekin. Yüz net ve önden görünsün.</small></div>
+  <div class="av-step"><div class="n">2</div><b>Yüz bulunur ve kırpılır</b>
+    <small>YuNet yüzü bulur; eğitimdeki gibi kare kırpılıp 64×64'e küçültülür.</small></div>
+  <div class="av-step"><div class="n">3</div><b>Yaş tahmin edilir</b>
+    <small>CLIP özellikleri + MLP (%95) ve CNN (%5) birleşir, ortalamaya yönelme düzeltilir.</small></div>
+</div>""", unsafe_allow_html=True)
+        st.caption("Fotoğraflar yalnız bu oturumda işlenir, kaydedilmez.")
     else:
         data = file.getvalue()
         key = hashlib.md5(data).hexdigest() + "_v2det"
@@ -255,10 +360,23 @@ with tab_pred:
             out = st.session_state.pred_cache[ck]
 
             with col_res:
-                st.image(out["crop"], caption="Modele giren kırpılmış yüz", width=200)
-                st.markdown(f"<div style='font-size:64px;font-weight:700;line-height:1.1'>"
-                            f"{out['age']:.1f} yaş</div>", unsafe_allow_html=True)
-                st.caption("Nihai tahmin (CLIP + CNN ağırlıklı, kalibre edilmiş)")
+                g_err, g_name = group_error(out["age"])
+                lo, hi = max(0.0, out["age"] - g_err), out["age"] + g_err
+                pos = lambda a: min(100.0, max(0.0, a / 90 * 100))
+                ci, cc = st.columns([1, 2])
+                ci.image(out["crop"], caption="Modele giren yüz", width="stretch")
+                cc.markdown(f"""
+<div class="av-card">
+  <div class="av-age">{out['age']:.0f}<span>yaş</span></div>
+  <div class="av-range">Olası aralık: {lo:.0f} – {hi:.0f}</div>
+  <div class="av-sub">±{g_err:.1f} yıl = {g_name} yaş grubunda testteki ortalama hata</div>
+</div>""", unsafe_allow_html=True)
+                st.markdown(f"""
+<div class="av-bar"><div class="av-win" style="left:{pos(lo):.1f}%;width:{pos(hi) - pos(lo):.1f}%"></div>
+<div class="av-dot" style="left:calc({pos(out['age']):.1f}% - 2px)"></div></div>
+<div class="av-ticks"><span>0</span><span>15</span><span>30</span><span>45</span><span>60</span><span>75</span><span>90+</span></div>
+""", unsafe_allow_html=True)
+                st.caption(f"Nihai tahmin {out['age']:.1f} (CLIP + CNN ağırlıklı, kalibre edilmiş)")
                 c1, c2 = st.columns(2)
                 c1.metric("CLIP tahmini", f"{out['clip']:.1f}")
                 c2.metric("CNN tahmini", f"{out['cnn']:.1f}")
@@ -314,7 +432,10 @@ with tab_detail:
         except Exception as e:
             zs_age, zs_p, zs_note = NA, None, f"Hesaplanamadı: {e}"
 
-        bank = load_train_bank(x_path, y_path, f_path, tr_path, csv_path, av.mu, av.sd)
+        if HAS_TRAIN or not HAS_PACKED:
+            bank = load_train_bank(x_path, y_path, f_path, tr_path, csv_path, av.mu, av.sd)
+        else:
+            bank = load_packed_bank(DATA_DIR)
         q = out["feat"] / (np.linalg.norm(out["feat"]) + 1e-8)
         lin_age, knn_age, nn, sim = NA, NA, None, None
         if bank["error"]:
@@ -361,11 +482,13 @@ with tab_detail:
         det = pd.DataFrame(rows, columns=["Model", "Tahmin (yaş)", "Nihai karardaki rolü", "Açıklama",
                                           "valB dengeli MAE"])
         det["Tahmin (yaş)"] = det["Tahmin (yaş)"].astype(float).round(1)
+        if bank["error"]:  # eğitim verisi yoksa (canlı sürüm) hesaplanamayan karşılaştırma satırlarını gizle
+            det = det[det["Tahmin (yaş)"].notna()].reset_index(drop=True)
+        det["valB dengeli MAE"] = [("—" if pd.isna(v) else f"{v:.3f}".replace(".", ",")) for v in det["valB dengeli MAE"]]
         if true_age is not None:
             det.insert(2, "Hata (yıl)", (det["Tahmin (yaş)"] - true_age).round(1))
             st.caption(f"Gerçek yaş: {true_age}. Hata = tahmin − gerçek (pozitif: fazla tahmin).")
-        st.dataframe(det, width="stretch", hide_index=True,
-                     column_config={"valB dengeli MAE": st.column_config.NumberColumn(format="%.3f")})
+        st.dataframe(det, width="stretch", hide_index=True)
         st.caption("valB dengeli MAE: doğrulama kümesinin dokunulmamış yarısında, UTKFace/AgeDB/APPA-REAL "
                    "MAE'lerinin ortalaması (Deney 27-29). Boş olanlar ayrı ölçülmedi. "
                    "'Karar dışı' satırlar nihai tahmini değiştirmez.")
@@ -382,13 +505,16 @@ with tab_detail:
 
         st.divider()
         st.subheader("Eğitim kümesinden en benzer yüzler (kNN'nin baktığı yüzler)")
-        if bank["error"]:
+        if not (HAS_TRAIN or HAS_PACKED):
+            st.info("Bu bölüm ~575 MB'lık eğitim verisini gerektirdiği için yalnız yerel kurulumda gösterilir. "
+                    "kNN (valB 5,62) ve ridge (valB 5,34) karşılaştırmaları sunumdaki deney sonuçlarındadır.")
+        elif bank["error"]:
             st.warning(f"Bu bölüm gösterilemedi: {bank['error']}. Yolları kenar çubuğundaki "
                        "'Eğitim verisi dosyaları' bölümünden düzeltin.")
         else:
             cols = st.columns(5)
             for col, j, sj in zip(cols, nn[:5], sim[:5]):
-                col.image(np.asarray(bank["X"][bank["tr"][j]]), width=96)
+                col.image(bank["img"](j), width=96)
                 col.caption(f"{bank['ytr'][j]:.0f} yaş · benzerlik {sj:.3f}")
             st.caption(f"İlk 5 komşu gösteriliyor; kNN tahmini {KNN_K} komşuyla hesaplandı "
                        f"(yaş aralığı {bank['ytr'][nn].min():.0f}–{bank['ytr'][nn].max():.0f}). "
