@@ -24,7 +24,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(BASE, "AgeVision_v2"))
 from agevision_v2 import AgeVisionV2  # noqa: E402
 
-st.set_page_config(page_title="AgeVision · Yüzden Yaş Tahmini", page_icon="🧓", layout="wide")
+st.set_page_config(page_title="AgeVision · Yüzden Yaş Tahmini", page_icon="🧓", layout="wide",
+                   initial_sidebar_state="collapsed")
 
 # ---------- görünüm (yalnız CSS, hesaplara dokunmaz) ----------
 st.markdown("""
@@ -287,13 +288,15 @@ except Exception as e:  # dosya yolu / kurulum hatasını anlaşılır göster
     st.error(f"Model yüklenemedi: {e}\n\nKlasör düzenini ve `pip install` adımlarını kontrol edin.")
     st.stop()
 
-# ---------- kenar çubuğu ----------
-st.sidebar.header("Fotoğraf")
-source = st.sidebar.radio("Kaynak", ["Dosya yükle", "Kamera"], horizontal=True)
-if source == "Dosya yükle":
-    file = st.sidebar.file_uploader("JPG / PNG seçin", type=["jpg", "jpeg", "png"])
-else:
-    file = st.camera_input("Fotoğraf çekin")
+# ---------- fotoğraf girişi (ana sayfada, kenar çubuğu yok) ----------
+u1, u2 = st.columns([1, 3])
+with u1:
+    source = st.radio("Fotoğraf kaynağı", ["Dosya yükle", "Kamera"])
+with u2:
+    if source == "Dosya yükle":
+        file = st.file_uploader("JPG / PNG seçin", type=["jpg", "jpeg", "png"])
+    else:
+        file = st.camera_input("Fotoğraf çekin")
 
 dl = os.path.expanduser("~/Downloads")
 HAS_TRAIN = os.path.exists(os.path.join(dl, "X.npy"))  # yerel kurulum
@@ -309,11 +312,6 @@ if HAS_TRAIN:
         csv_path = os.path.expanduser(st.text_input("final_dataset.csv", _defaults["csv"]))
 else:
     x_path, y_path, f_path, tr_path, csv_path = (_defaults[k] for k in ("x", "y", "f", "tr", "csv"))
-with st.sidebar.expander("Zero-shot ayarı"):
-    zs_template = st.selectbox("Şablon", ZS_TEMPLATES)
-    zs_scale = st.selectbox("Ölçek", ZS_SCALES, index=2)
-    st.caption("valB 8,139 değeri Deney 29'da valA'da seçilen şablon/ölçekle ölçüldü "
-               "(secimler.json). Aynı sayıyla karşılaştırmak için onu seçin.")
 
 tab_pred, tab_detail, tab_known = st.tabs(["🎯 Tahmin", "🔬 Model detayları", "📊 Bilinen test sonuçları"])
 
@@ -323,7 +321,7 @@ with tab_pred:
         st.markdown("""
 <div class="av-steps">
   <div class="av-step"><div class="n">1</div><b>Fotoğraf yükleyin</b>
-    <small>Soldaki panelden JPG/PNG seçin ya da kamerayla çekin. Yüz net ve önden görünsün.</small></div>
+    <small>Yukarıdan JPG/PNG seçin ya da kamerayla çekin. Yüz net ve önden görünsün.</small></div>
   <div class="av-step"><div class="n">2</div><b>Yüz bulunur ve kırpılır</b>
     <small>YuNet yüzü bulur; eğitimdeki gibi kare kırpılıp 64×64'e küçültülür.</small></div>
   <div class="av-step"><div class="n">3</div><b>Yaş tahmin edilir</b>
@@ -344,7 +342,7 @@ with tab_pred:
         else:
             idx = 0
             if len(faces) > 1:
-                idx = st.sidebar.selectbox(
+                idx = st.columns([1, 2])[0].selectbox(
                     f"{len(faces)} yüz bulundu, hangisi?", range(len(faces)),
                     format_func=lambda i: f"Yüz {i + 1}" + (" (en büyük)" if i == 0 else ""))
 
@@ -425,6 +423,11 @@ with tab_detail:
         c = av.cfg
         st.subheader("Bu yüz için her modelin tahmini")
         NA = float("nan")
+        with st.expander("Zero-shot ayarı"):
+            zs_template = st.selectbox("Şablon", ZS_TEMPLATES)
+            zs_scale = st.selectbox("Ölçek", ZS_SCALES, index=2)
+            st.caption("valB 8,139 değeri Deney 29'da valA'da seçilen şablon/ölçekle ölçüldü "
+                       "(secimler.json). Aynı sayıyla karşılaştırmak için onu seçin.")
 
         try:
             zs_age, zs_p = zero_shot(av, out["feat"], zs_template, zs_scale)
